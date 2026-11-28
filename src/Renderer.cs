@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Fortnite Token Wallpaper")]
 [assembly: AssemblyDescription("Animated glyph artwork with a rotating gold token")]
-[assembly: AssemblyVersion("1.4.2.0")]
+[assembly: AssemblyVersion("1.4.3.0")]
 
 internal static class Program
 {
@@ -249,6 +249,35 @@ internal sealed class Scene : IDisposable
     }
 }
 
+internal struct GlyphShimmer
+{
+    private readonly double phase, speed, depth;
+
+    public GlyphShimmer(uint seed, double minimumDepth, double maximumDepth)
+    {
+        uint value = Mix(seed);
+        phase = (value & 65535) * (2 * Math.PI / 65536);
+        speed = (3 + ((value >> 16) & 7)) * (2 * Math.PI / 20);
+        depth = minimumDepth + (maximumDepth - minimumDepth) * ((value >> 24) / 255.0);
+    }
+
+    public double At(double seconds)
+    {
+        // Different phases, depths and whole harmonics of a shared 20-second loop.
+        return 1 - depth * (.5 - .5 * Math.Cos(phase + speed * seconds));
+    }
+
+    private static uint Mix(uint value)
+    {
+        unchecked
+        {
+            value = (value ^ (value >> 16)) * 0x7feb352du;
+            value = (value ^ (value >> 15)) * 0x846ca68bu;
+            return value ^ (value >> 16);
+        }
+    }
+}
+
 internal sealed class Hands
 {
     private readonly Dot[] dots;
@@ -257,7 +286,8 @@ internal sealed class Hands
     private struct Dot
     {
         public int Y, Glyph;
-        public float X, Power, Phase;
+        public float X, Power;
+        public GlyphShimmer Shimmer;
     }
 
     public Hands()
@@ -283,10 +313,7 @@ internal sealed class Hands
                 dots[i] = new Dot
                 {
                     X = x + fingertipOffset, Y = y, Power = power, Glyph = glyph,
-                    // Start each sweep at the wrist and follow the direction of the fingers.
-                    Phase = (float)((x < 1920 ? x : 3840 - x) / 1840.0
-                        + (x < 1920 ? -.12 : .05) + (y - 1050) * .00007
-                        + random.NextDouble() * .036)
+                    Shimmer = new GlyphShimmer((uint)(random.NextDouble() * uint.MaxValue), .26, .48)
                 };
             }
         }
@@ -296,14 +323,12 @@ internal sealed class Hands
     {
         int fontSize = Math.Max(4, (int)Math.Round(23 * scale));
         atlas.Prepare(fontSize);
-        double travel = time / 6.4;
         foreach (Dot dot in dots)
         {
             float xCenter = left + dot.X * scale;
             float yCenter = top + dot.Y * scale;
-            double wave = .5 + .5 * Math.Cos(2 * Math.PI * (dot.Phase - travel));
-            double light = .38 + .66 * wave * wave;
-            int gray = Math.Min(255, (int)Math.Round((28 + 246 * dot.Power) * light));
+            double light = dot.Shimmer.At(time);
+            int gray = (int)Math.Round(Math.Min(255, 28 + 246 * dot.Power) * light);
             atlas.Draw(image, xCenter, yCenter, dot.Glyph, gray, gray, gray);
         }
     }
@@ -538,7 +563,7 @@ internal sealed class Coin
                 uint hash = unchecked((uint)((col + 103) * 3266489917u ^ (row + 107) * 2246822519u));
                 hash ^= hash >> 13;
                 int palette = (int)(hash % 11);
-                float flicker = .97f + .026f * (float)Math.Sin(time * 2.65 + (hash & 1023) * .047);
+                float flicker = (float)new GlyphShimmer(hash, .12, .28).At(time);
                 bool isEnamel = (enamel >= 3 && enamel * 2 >= weight) || enamel >= 5;
                 if (isEnamel)
                 {

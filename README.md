@@ -2,7 +2,7 @@
 
 [English](README.md) · [Русский](README.ru.md)
 
-A live ASCII wallpaper for Windows 10 and 11. A wave of grayscale light moves across two hands, and a gold 3D token rotates between the fingertips. The renderer draws the symbols in real time on the desktop layer behind the icons.
+A live ASCII wallpaper for Windows 10 and 11. Individual grayscale glyphs on both hands gently dim and brighten while a gold 3D token rotates between the fingertips. The renderer draws the symbols in real time on the desktop layer behind the icons.
 
 ![The golden token between two hands made of grayscale ASCII symbols](media/desktop.png)
 
@@ -18,7 +18,7 @@ The renderer starts when you sign in to Windows. It pauses frame rendering while
 
 Each connected monitor shows its own copy of the scene. The wallpaper fits landscape and portrait displays without splitting a scene between them.
 
-**Verification (v1.1.3).** Installer and rendering checks ran on Windows 11. A simulated layout with a landscape display and a portrait display verified separate rendering on each. A full installation test on a Windows 10 multi-monitor setup is pending.
+**Verification (v1.1.4).** Installer and rendering checks ran on Windows 11. A simulated layout with a landscape display and a portrait display verified separate rendering on each. A full installation test on a Windows 10 multi-monitor setup is pending.
 
 ## Build from source
 

@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Fortnite Token Wallpaper Setup")]
 [assembly: AssemblyDescription("Установка живых ASCII-обоев в темы Windows")]
-[assembly: AssemblyVersion("1.1.3.0")]
+[assembly: AssemblyVersion("1.1.4.0")]
 
 internal static class Setup
 {
