@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Fortnite Token Wallpaper")]
 [assembly: AssemblyDescription("Animated glyph artwork with a rotating gold token")]
-[assembly: AssemblyVersion("1.4.3.0")]
+[assembly: AssemblyVersion("1.4.4.0")]
 
 internal static class Program
 {
@@ -170,17 +170,16 @@ internal sealed class Scene : IDisposable
 {
     private const float WallpaperWidth = 3840f;
     private const float WallpaperHeight = 2160f;
-    private const float CentralCompositionWidth = 2600f;
     private readonly Hands hands = new Hands();
     private readonly Coin coin = new Coin();
     private Bitmap buffer;
 
     public void Draw(Graphics output, int width, int height, double time)
     {
-        Draw(output, new Rectangle(0, 0, width, height), time, false);
+        Draw(output, new Rectangle(0, 0, width, height), time);
     }
 
-    public void Draw(Graphics output, Rectangle target, double time, bool fitToMonitor)
+    public void Draw(Graphics output, Rectangle target, double time)
     {
         int width = target.Width, height = target.Height;
         if (buffer == null || buffer.Width != width || buffer.Height != height)
@@ -189,8 +188,7 @@ internal sealed class Scene : IDisposable
             buffer = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
         }
 
-        float scale = fitToMonitor ? Math.Min(width / WallpaperWidth, height / WallpaperHeight)
-            : Math.Max(width / WallpaperWidth, Math.Min(height / WallpaperHeight, width / CentralCompositionWidth));
+        float scale = .96f * Math.Min(width / WallpaperWidth, height / WallpaperHeight);
         float left = (width - WallpaperWidth * scale) / 2;
         float top = (height - WallpaperHeight * scale) / 2;
         float cx = left + 1915f * scale;

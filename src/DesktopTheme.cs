@@ -12,13 +12,19 @@ using Microsoft.Win32;
 internal sealed class DesktopTheme : ApplicationContext
 {
     private readonly System.Windows.Forms.Timer monitor = new System.Windows.Forms.Timer();
+    private readonly Mutex desktopOwner = new Mutex(false, @"Local\AsciiLiveWallpaper.DesktopSurface");
+    private readonly string expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        @"Microsoft\Windows\Themes\Fortnite Token Wallpaper.theme");
+    private readonly string preview = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Desktop preview.png");
     private DesktopSurface surface;
+    private bool ownsDesktop;
+    private int nextPlacementCheck;
 
     public static void Run()
     {
         using (var instance = new Mutex(false, @"Local\FortniteTokenWallpaper.DesktopTheme"))
         {
-            if (!instance.WaitOne(0)) return;
+            if (!TryAcquire(instance)) return;
             try
             {
                 using (var context = new DesktopTheme()) Application.Run(context);
@@ -29,7 +35,7 @@ internal sealed class DesktopTheme : ApplicationContext
 
     private DesktopTheme()
     {
-        monitor.Interval = 1250;
+        monitor.Interval = 250;
         monitor.Tick += delegate { Sync(); };
         monitor.Start();
         Sync();
@@ -37,33 +43,67 @@ internal sealed class DesktopTheme : ApplicationContext
 
     private void Sync()
     {
-        string expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            @"Microsoft\Windows\Themes\Fortnite Token Wallpaper.theme");
+        if (!IsSelected())
+        {
+            ReleaseSurface();
+            return;
+        }
+
+        if (!ownsDesktop)
+        {
+            if (!TryAcquire(desktopOwner)) return;
+            ownsDesktop = true;
+        }
+
+        int now = Environment.TickCount;
+        if (surface != null)
+        {
+            if (unchecked(now - nextPlacementCheck) < 0) return;
+            nextPlacementCheck = unchecked(now + 1000);
+            if (surface.UpdatePlacement()) return;
+        }
+        if (surface != null) surface.Dispose();
+        surface = null;
+        if (IsSelected())
+        {
+            surface = DesktopSurface.Attach();
+            nextPlacementCheck = unchecked(Environment.TickCount + 1000);
+        }
+        if (surface == null) ReleaseSurface();
+    }
+
+    private bool IsSelected()
+    {
         string current = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes",
             "CurrentTheme", "") as string;
-        if (!string.Equals(expected, current, StringComparison.OrdinalIgnoreCase))
-        {
-            string preview = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Desktop preview.png");
-            string background = Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Desktop",
-                "Wallpaper", "") as string;
-            bool themeSavedAsCustom = string.Equals(Path.GetFileName(current), "Custom.theme",
-                StringComparison.OrdinalIgnoreCase);
-            if (!themeSavedAsCustom || !string.Equals(preview, background, StringComparison.OrdinalIgnoreCase))
-            {
-                ReleaseSurface();
-                return;
-            }
-        }
-        if (surface != null && surface.UpdatePlacement()) return;
-        ReleaseSurface();
-        surface = DesktopSurface.Attach();
+        string background = Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Desktop",
+            "Wallpaper", "") as string;
+        return string.Equals(preview, background, StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(expected, current, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(Path.GetFileName(current), "Custom.theme", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool TryAcquire(Mutex mutex)
+    {
+        try { return mutex.WaitOne(0); }
+        catch (AbandonedMutexException) { return true; }
     }
 
     private void ReleaseSurface()
     {
-        if (surface == null) return;
-        surface.Dispose();
-        surface = null;
+        try
+        {
+            if (surface != null) surface.Dispose();
+        }
+        finally
+        {
+            surface = null;
+            if (ownsDesktop)
+            {
+                ownsDesktop = false;
+                desktopOwner.ReleaseMutex();
+            }
+        }
     }
 
     protected override void Dispose(bool disposing)
@@ -71,7 +111,8 @@ internal sealed class DesktopTheme : ApplicationContext
         if (disposing)
         {
             monitor.Dispose();
-            ReleaseSurface();
+            try { ReleaseSurface(); }
+            finally { desktopOwner.Dispose(); }
         }
         base.Dispose(disposing);
     }
@@ -320,12 +361,10 @@ internal sealed class DesktopFrames : IDisposable
 {
     private readonly Dictionary<Rectangle, Scene> scenes = new Dictionary<Rectangle, Scene>();
     private readonly List<Rectangle> visible = new List<Rectangle>();
-    private bool fitToMonitor;
 
     public bool UpdateLayout(Rectangle client, Point origin, Rectangle[] monitors, Rectangle[] workAreas, Rectangle cover)
     {
         visible.Clear();
-        fitToMonitor = monitors.Length > 1;
         var current = new HashSet<Rectangle>();
         for (int i = 0; i < monitors.Length; i++)
         {
@@ -352,7 +391,7 @@ internal sealed class DesktopFrames : IDisposable
             Scene scene;
             if (!scenes.TryGetValue(display, out scene))
                 scenes.Add(display, scene = new Scene());
-            scene.Draw(graphics, display, time, fitToMonitor || display.Height > display.Width);
+            scene.Draw(graphics, display, time);
         }
     }
 
