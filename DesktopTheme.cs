@@ -1,0 +1,280 @@
+﻿using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+internal sealed class DesktopTheme : ApplicationContext
+{
+    private readonly System.Windows.Forms.Timer monitor = new System.Windows.Forms.Timer();
+    private DesktopSurface surface;
+
+    public static void Run()
+    {
+        using (var instance = new Mutex(false, @"Local\FortniteTokenWallpaper.DesktopTheme"))
+        {
+            if (!instance.WaitOne(0)) return;
+            try
+            {
+                using (var context = new DesktopTheme()) Application.Run(context);
+            }
+            finally { instance.ReleaseMutex(); }
+        }
+    }
+
+    private DesktopTheme()
+    {
+        monitor.Interval = 1250;
+        monitor.Tick += delegate { Sync(); };
+        monitor.Start();
+        Sync();
+    }
+
+    private void Sync()
+    {
+        string expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            @"Microsoft\Windows\Themes\Fortnite Token Wallpaper.theme");
+        string current = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes",
+            "CurrentTheme", "") as string;
+        if (!string.Equals(expected, current, StringComparison.OrdinalIgnoreCase))
+        {
+            string preview = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Desktop preview.png");
+            string background = Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Desktop",
+                "Wallpaper", "") as string;
+            bool themeSavedAsCustom = string.Equals(Path.GetFileName(current), "Custom.theme",
+                StringComparison.OrdinalIgnoreCase);
+            if (!themeSavedAsCustom || !string.Equals(preview, background, StringComparison.OrdinalIgnoreCase))
+            {
+                ReleaseSurface();
+                return;
+            }
+        }
+        if (surface != null && surface.UpdatePlacement()) return;
+        ReleaseSurface();
+        surface = DesktopSurface.Attach();
+    }
+
+    private void ReleaseSurface()
+    {
+        if (surface == null) return;
+        surface.Dispose();
+        surface = null;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            monitor.Dispose();
+            ReleaseSurface();
+        }
+        base.Dispose(disposing);
+    }
+}
+
+internal sealed class DesktopSurface : NativeWindow, IDisposable
+{
+    private const uint NoActivate = 0x10, ShowSurface = 0x40;
+    private const int ExtendedStyle = -20, NoRedirectionBitmap = 0x00200000;
+    private const uint PreviousWindow = 3;
+    private readonly IntPtr host, icons, wallpaper;
+    private readonly bool raised;
+    private readonly Scene scene = new Scene();
+    private readonly Stopwatch clock = Stopwatch.StartNew();
+    private readonly System.Windows.Forms.Timer frames = new System.Windows.Forms.Timer();
+    private Rectangle bounds;
+    private IntPtr window;
+    private bool desktopCovered;
+
+    private DesktopSurface(IntPtr host, IntPtr icons, IntPtr wallpaper, bool raised)
+    {
+        this.host = host; this.icons = icons; this.wallpaper = wallpaper; this.raised = raised;
+        frames.Interval = 50;
+        frames.Tick += delegate {
+            if (!desktopCovered && window != IntPtr.Zero)
+                InvalidateRect(window, IntPtr.Zero, false);
+        };
+    }
+
+    public static DesktopSurface Attach()
+    {
+        IntPtr program = FindWindow("Progman", null);
+        if (program == IntPtr.Zero) return null;
+        IntPtr ignored;
+        SendMessageTimeout(program, 0x052c, new IntPtr(0xd), new IntPtr(1), 2, 240, out ignored);
+        IntPtr icons = FindWindowEx(program, IntPtr.Zero, "SHELLDLL_DefView", null);
+        IntPtr wallpaper = FindWindowEx(program, IntPtr.Zero, "WorkerW", null);
+        bool raised = icons != IntPtr.Zero && (GetWindowLong(program, ExtendedStyle) & NoRedirectionBitmap) != 0;
+        IntPtr host = program;
+        if (!raised)
+        {
+            // Older Explorer layouts use a separate WorkerW below the desktop icon host.
+            EnumWindows(delegate(IntPtr top, IntPtr data) {
+                if (FindWindowEx(top, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero) return true;
+                wallpaper = FindWindowEx(IntPtr.Zero, top, "WorkerW", null);
+                return false;
+            }, IntPtr.Zero);
+            if (wallpaper == IntPtr.Zero) return null;
+            host = wallpaper;
+        }
+
+        var surface = new DesktopSurface(host, icons, wallpaper, raised);
+        IntPtr oldContext = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(host));
+        try
+        {
+            surface.CreateHandle(new CreateParams
+            {
+            Caption = "Fortnite Token Wallpaper Desktop",
+            Style = unchecked((int)0x80000000),
+            ExStyle = 0x08000000 | 0x80 | 0x20 | (raised ? 0x80000 : 0),
+            Width = 1,
+            Height = 1
+            });
+        }
+        catch (System.ComponentModel.Win32Exception failure)
+        {
+            File.WriteAllText(Path.Combine(Path.GetTempPath(), "FortniteTokenWallpaper-desktop-status.txt"), failure.ToString());
+            surface.Dispose();
+            return null;
+        }
+        finally { if (oldContext != IntPtr.Zero) SetThreadDpiAwarenessContext(oldContext); }
+        surface.window = surface.Handle;
+        SetWindowLong(surface.window, -16, 0x40000000);
+        SetParent(surface.window, host);
+        if (GetParent(surface.window) != host)
+        {
+            File.WriteAllText(Path.Combine(Path.GetTempPath(), "FortniteTokenWallpaper-desktop-status.txt"),
+                "SetParent failed: " + Marshal.GetLastWin32Error());
+            surface.Dispose();
+            return null;
+        }
+        if (raised) SetLayeredWindowAttributes(surface.window, 0, 255, 2);
+        if (!surface.UpdatePlacement())
+        {
+            surface.Dispose();
+            return null;
+        }
+        surface.frames.Start();
+        return surface;
+    }
+
+    public bool UpdatePlacement()
+    {
+        if (window == IntPtr.Zero || !IsWindow(window) || !IsWindow(host)
+            || (raised && !IsWindow(icons))) return false;
+        Rectangle viewport;
+        if (!GetClientRect(host, out viewport)) return false;
+        if (viewport.Width < 100 || viewport.Height < 100) return false;
+        if (bounds != viewport || (raised && GetWindow(window, PreviousWindow) != icons)
+            || !IsWindowVisible(window))
+        {
+            bounds = viewport;
+            if (!SetWindowPos(window, raised ? icons : IntPtr.Zero, 0, 0,
+                viewport.Width, viewport.Height, NoActivate | ShowSurface))
+            {
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "FortniteTokenWallpaper-desktop-status.txt"),
+                    "SetWindowPos failed: " + Marshal.GetLastWin32Error());
+                return false;
+            }
+        }
+
+        IntPtr foreground = GetForegroundWindow();
+        desktopCovered = false;
+        if (foreground != IntPtr.Zero && foreground != host && foreground != icons
+            && foreground != wallpaper && foreground != window)
+        {
+            NativeRect front;
+            if (GetWindowRect(foreground, out front))
+            {
+                Rectangle work = Screen.PrimaryScreen.WorkingArea;
+                desktopCovered = front.Left <= work.Left + 8 && front.Top <= work.Top + 8
+                    && front.Right >= work.Right - 8 && front.Bottom >= work.Bottom - 8;
+            }
+        }
+        if (!desktopCovered) InvalidateRect(window, IntPtr.Zero, false);
+        return true;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PaintData
+    {
+        public IntPtr Hdc;
+        public int Erase;
+        public NativeRect Dirty;
+        public int Restore, IncUpdate;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[] Reserved;
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        switch (message.Msg)
+        {
+            case 0x84:
+                message.Result = new IntPtr(-1);
+                return;
+            case 0x14:
+                message.Result = new IntPtr(1);
+                return;
+            case 0x317:
+            case 0x318:
+                PaintScene(message.WParam);
+                return;
+            case 0xf:
+                PaintData paint;
+                IntPtr dc = BeginPaint(message.HWnd, out paint);
+                try
+                {
+                    PaintScene(dc);
+                }
+                finally { EndPaint(message.HWnd, ref paint); }
+                return;
+        }
+        base.WndProc(ref message);
+    }
+
+    private void PaintScene(IntPtr dc)
+    {
+        if (dc == IntPtr.Zero || bounds.Width < 2 || bounds.Height < 2) return;
+        using (var graphics = Graphics.FromHdc(dc))
+            scene.Draw(graphics, bounds.Width, bounds.Height, clock.Elapsed.TotalSeconds);
+    }
+
+    public void Dispose()
+    {
+        frames.Dispose();
+        if (Handle != IntPtr.Zero && IsWindow(Handle)) DestroyHandle();
+        window = IntPtr.Zero;
+        scene.Dispose();
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr window);
+    [DllImport("user32.dll", SetLastError=true)] private static extern IntPtr SetParent(IntPtr window, IntPtr parent);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int SetWindowLong(IntPtr window, int index, int value);
+    [DllImport("user32.dll")] private static extern IntPtr BeginPaint(IntPtr window, out PaintData data);
+    [DllImport("user32.dll")] private static extern bool EndPaint(IntPtr window, ref PaintData data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string name, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowLong(IntPtr window, int index);
+    private delegate bool EnumCallback(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumCallback callback, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr window, uint key, byte alpha, uint flags);
+    [DllImport("user32.dll", SetLastError=true)] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out Rectangle rectangle);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out NativeRect rectangle);
+    [DllImport("user32.dll")] private static extern bool InvalidateRect(IntPtr window, IntPtr rectangle, bool erase);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+}
+
