@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Fortnite Token Wallpaper")]
 [assembly: AssemblyDescription("Animated glyph artwork with a rotating gold token")]
-[assembly: AssemblyVersion("1.4.1.0")]
+[assembly: AssemblyVersion("1.4.2.0")]
 
 internal static class Program
 {
@@ -177,14 +177,20 @@ internal sealed class Scene : IDisposable
 
     public void Draw(Graphics output, int width, int height, double time)
     {
+        Draw(output, new Rectangle(0, 0, width, height), time, false);
+    }
+
+    public void Draw(Graphics output, Rectangle target, double time, bool fitToMonitor)
+    {
+        int width = target.Width, height = target.Height;
         if (buffer == null || buffer.Width != width || buffer.Height != height)
         {
             if (buffer != null) buffer.Dispose();
             buffer = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
         }
 
-        float scale = Math.Max(width / WallpaperWidth,
-            Math.Min(height / WallpaperHeight, width / CentralCompositionWidth));
+        float scale = fitToMonitor ? Math.Min(width / WallpaperWidth, height / WallpaperHeight)
+            : Math.Max(width / WallpaperWidth, Math.Min(height / WallpaperHeight, width / CentralCompositionWidth));
         float left = (width - WallpaperWidth * scale) / 2;
         float top = (height - WallpaperHeight * scale) / 2;
         float cx = left + 1915f * scale;
@@ -206,7 +212,7 @@ internal sealed class Scene : IDisposable
         {
             buffer.UnlockBits(data);
         }
-        output.DrawImageUnscaled(buffer, 0, 0);
+        output.DrawImage(buffer, target, 0, 0, width, height, GraphicsUnit.Pixel);
     }
 
     private static unsafe void Glow(BitmapData image, float cx, float cy, float radius)

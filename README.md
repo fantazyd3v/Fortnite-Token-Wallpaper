@@ -16,7 +16,9 @@ A live ASCII wallpaper for Windows 10 and 11. A wave of grayscale light moves ac
 
 The renderer starts when you sign in to Windows. It pauses frame rendering while a fullscreen app covers the desktop. The Windows theme gallery uses a still preview, and the desktop displays the live output. No administrator account is required.
 
-**Verification (v1.1.2).** Installer and frame rendering checks ran on Windows 11, including tests that the installer accepts both Windows 10 builds listed above. The Windows 10 desktop layout was checked with a simulated Explorer window hierarchy. A full Windows 10 installation test is pending.
+Each connected monitor shows its own copy of the scene. The wallpaper fits landscape and portrait displays without splitting a scene between them.
+
+**Verification (v1.1.3).** Installer and rendering checks ran on Windows 11. A simulated layout with a landscape display and a portrait display verified separate rendering on each. A full installation test on a Windows 10 multi-monitor setup is pending.
 
 ## Build from source
 

@@ -1,7 +1,9 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -82,7 +84,7 @@ internal sealed class DesktopSurface : NativeWindow, IDisposable
     private const uint PreviousWindow = 3;
     private readonly IntPtr host, icons, wallpaper;
     private readonly bool raised;
-    private readonly Scene scene = new Scene();
+    private readonly DesktopFrames scenes = new DesktopFrames();
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly System.Windows.Forms.Timer frames = new System.Windows.Forms.Timer();
     private Rectangle bounds;
@@ -212,19 +214,22 @@ internal sealed class DesktopSurface : NativeWindow, IDisposable
             }
         }
 
+        Point origin = Point.Empty;
+        if (!ClientToScreen(window, ref origin)) return false;
+
         IntPtr foreground = GetForegroundWindow();
-        desktopCovered = false;
+        Rectangle cover = Rectangle.Empty;
         if (foreground != IntPtr.Zero && foreground != host && foreground != icons
             && foreground != wallpaper && foreground != window)
         {
             NativeRect front;
             if (GetWindowRect(foreground, out front))
-            {
-                Rectangle work = Screen.PrimaryScreen.WorkingArea;
-                desktopCovered = front.Left <= work.Left + 8 && front.Top <= work.Top + 8
-                    && front.Right >= work.Right - 8 && front.Bottom >= work.Bottom - 8;
-            }
+                cover = Rectangle.FromLTRB(front.Left, front.Top, front.Right, front.Bottom);
         }
+        Screen[] screens = Screen.AllScreens;
+        desktopCovered = !scenes.UpdateLayout(viewport, origin,
+            screens.Select(screen => screen.Bounds).ToArray(),
+            screens.Select(screen => screen.WorkingArea).ToArray(), cover);
         if (!desktopCovered) InvalidateRect(window, IntPtr.Zero, false);
         return true;
     }
@@ -274,7 +279,7 @@ internal sealed class DesktopSurface : NativeWindow, IDisposable
     {
         if (dc == IntPtr.Zero || bounds.Width < 2 || bounds.Height < 2) return;
         using (var graphics = Graphics.FromHdc(dc))
-            scene.Draw(graphics, bounds.Width, bounds.Height, clock.Elapsed.TotalSeconds);
+            scenes.Draw(graphics, clock.Elapsed.TotalSeconds);
     }
 
     public void Dispose()
@@ -282,7 +287,7 @@ internal sealed class DesktopSurface : NativeWindow, IDisposable
         frames.Dispose();
         if (Handle != IntPtr.Zero && IsWindow(Handle)) DestroyHandle();
         window = IntPtr.Zero;
-        scene.Dispose();
+        scenes.Dispose();
     }
 
     [DllImport("user32.dll")] private static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
@@ -301,6 +306,7 @@ internal sealed class DesktopSurface : NativeWindow, IDisposable
     [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr window, uint key, byte alpha, uint flags);
     [DllImport("user32.dll", SetLastError=true)] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out Rectangle rectangle);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr window, ref Point point);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out NativeRect rectangle);
     [DllImport("user32.dll")] private static extern bool InvalidateRect(IntPtr window, IntPtr rectangle, bool erase);
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
@@ -308,5 +314,53 @@ internal sealed class DesktopSurface : NativeWindow, IDisposable
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+}
+
+internal sealed class DesktopFrames : IDisposable
+{
+    private readonly Dictionary<Rectangle, Scene> scenes = new Dictionary<Rectangle, Scene>();
+    private readonly List<Rectangle> visible = new List<Rectangle>();
+    private bool fitToMonitor;
+
+    public bool UpdateLayout(Rectangle client, Point origin, Rectangle[] monitors, Rectangle[] workAreas, Rectangle cover)
+    {
+        visible.Clear();
+        fitToMonitor = monitors.Length > 1;
+        var current = new HashSet<Rectangle>();
+        for (int i = 0; i < monitors.Length; i++)
+        {
+            Rectangle display = monitors[i];
+            display.Offset(-origin.X, -origin.Y);
+            // Preserve the composition's center when Explorer clips part of a monitor.
+            if (!client.IntersectsWith(display) || !current.Add(display)) continue;
+            Rectangle work = workAreas[i];
+            work.Inflate(-8, -8);
+            if (cover.IsEmpty || !cover.Contains(work)) visible.Add(display);
+        }
+        foreach (Rectangle display in scenes.Keys.Where(display => !current.Contains(display)).ToArray())
+        {
+            scenes[display].Dispose();
+            scenes.Remove(display);
+        }
+        return visible.Count != 0;
+    }
+
+    public void Draw(Graphics graphics, double time)
+    {
+        foreach (Rectangle display in visible)
+        {
+            Scene scene;
+            if (!scenes.TryGetValue(display, out scene))
+                scenes.Add(display, scene = new Scene());
+            scene.Draw(graphics, display, time, fitToMonitor || display.Height > display.Width);
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (Scene scene in scenes.Values) scene.Dispose();
+        scenes.Clear();
+        visible.Clear();
+    }
 }
 
