@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Fortnite Token Wallpaper")]
 [assembly: AssemblyDescription("Animated glyph artwork with a rotating gold token")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.4.1.0")]
 
 internal static class Program
 {

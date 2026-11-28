@@ -103,6 +103,7 @@ internal sealed class DesktopSurface : NativeWindow, IDisposable
     {
         IntPtr program = FindWindow("Progman", null);
         if (program == IntPtr.Zero) return null;
+        // Ask Explorer for a dedicated background surface.
         IntPtr ignored;
         SendMessageTimeout(program, 0x052c, new IntPtr(0xd), new IntPtr(1), 2, 240, out ignored);
         IntPtr icons = FindWindowEx(program, IntPtr.Zero, "SHELLDLL_DefView", null);
@@ -111,12 +112,13 @@ internal sealed class DesktopSurface : NativeWindow, IDisposable
         IntPtr host = program;
         if (!raised)
         {
-            // Older Explorer layouts use a separate WorkerW below the desktop icon host.
-            EnumWindows(delegate(IntPtr top, IntPtr data) {
-                if (FindWindowEx(top, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero) return true;
-                wallpaper = FindWindowEx(IntPtr.Zero, top, "WorkerW", null);
-                return false;
-            }, IntPtr.Zero);
+            // Windows 10 keeps the wallpaper in a top-level WorkerW behind the icon host.
+            wallpaper = FindLegacyWallpaper(program);
+            if (wallpaper == IntPtr.Zero)
+            {
+                SendMessageTimeout(program, 0x052c, IntPtr.Zero, IntPtr.Zero, 2, 240, out ignored);
+                wallpaper = FindLegacyWallpaper(program);
+            }
             if (wallpaper == IntPtr.Zero) return null;
             host = wallpaper;
         }
@@ -159,6 +161,35 @@ internal sealed class DesktopSurface : NativeWindow, IDisposable
         }
         surface.frames.Start();
         return surface;
+    }
+
+    private static IntPtr FindLegacyWallpaper(IntPtr program)
+    {
+        uint explorerProcess;
+        GetWindowThreadProcessId(program, out explorerProcess);
+        IntPtr found = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr top, IntPtr unused)
+        {
+            uint process;
+            GetWindowThreadProcessId(top, out process);
+            if (process != explorerProcess || FindWindowEx(top, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero)
+                return true;
+
+            IntPtr candidate = FindWindowEx(IntPtr.Zero, top, "WorkerW", null);
+            while (candidate != IntPtr.Zero)
+            {
+                GetWindowThreadProcessId(candidate, out process);
+                if (process == explorerProcess && IsWindowVisible(candidate)
+                    && FindWindowEx(candidate, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero)
+                {
+                    found = candidate;
+                    return false;
+                }
+                candidate = FindWindowEx(IntPtr.Zero, candidate, "WorkerW", null);
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
     }
 
     public bool UpdatePlacement()
@@ -276,5 +307,6 @@ internal sealed class DesktopSurface : NativeWindow, IDisposable
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 }
 

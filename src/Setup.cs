@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Fortnite Token Wallpaper Setup")]
 [assembly: AssemblyDescription("Установка живых ASCII-обоев в темы Windows")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 internal static class Setup
 {
@@ -23,6 +23,7 @@ internal static class Setup
     private const string PersonalizeKey = ThemeKey + @"\Personalize";
     private const string DesktopKey = @"Control Panel\Desktop";
     private const string PreviewName = "Desktop preview.png";
+    private const string WindowsVersionKey = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion";
 
     private static string Text(string en, string ru)
     {
@@ -51,8 +52,11 @@ internal static class Setup
             }
             try
             {
-                if (WindowsBuild() < 22621)
-                    throw new InvalidOperationException(Text("This wallpaper requires Windows 11 version 22H2 or later.", "Для этих обоев нужна Windows 11 версии 22H2 или новее."));
+                string installationType = Registry.GetValue(WindowsVersionKey, "InstallationType", "") as string;
+                if (!SupportsWindows(WindowsBuild(), installationType))
+                    throw new InvalidOperationException(Text(
+                        "This wallpaper requires Windows 10 22H2 or Windows 11 22H2 or later.",
+                        "Для этих обоев нужна Windows 10 22H2 или Windows 11 22H2 и новее."));
                 if (MessageBox.Show(Text("Install and apply Fortnite Token Wallpaper?\n\nThe live wallpaper renderer will start when you sign in to Windows.",
                     "Установить и сразу применить тему Fortnite Token Wallpaper?\n\nПри входе в Windows будет запускаться рендерер живых обоев."),
                     Name, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return 0;
@@ -74,10 +78,15 @@ internal static class Setup
 
     private static int WindowsBuild()
     {
-        object value = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
-            "CurrentBuildNumber", "");
+        object value = Registry.GetValue(WindowsVersionKey, "CurrentBuildNumber", "");
         int build;
         return int.TryParse(Convert.ToString(value), out build) ? build : 0;
+    }
+
+    private static bool SupportsWindows(int build, string installationType)
+    {
+        return string.Equals(installationType, "Client", StringComparison.OrdinalIgnoreCase)
+            && (build == 19045 || build >= 22621);
     }
 
     private static void Install()
@@ -109,20 +118,23 @@ internal static class Setup
             ThemeStyle style = ThemeStyle.Read(oldTheme);
             Save(changes, theme, BuildTheme(preview, style));
 
-            activeCatalog = OpenCatalog();
-            previousIndex = FindCatalogEntry(activeCatalog, oldTheme);
-            int target = FindTheme(activeCatalog, Name);
-            if (target < 0) throw new InvalidOperationException("Windows не добавила тему в пользовательский список.");
+            activeCatalog = TryOpenCatalog();
+            int target = -1;
+            if (activeCatalog != null)
+            {
+                try
+                {
+                    previousIndex = FindCatalogEntry(activeCatalog, oldTheme);
+                    target = FindTheme(activeCatalog, Name);
+                }
+                catch (COMException) { }
+            }
 
             applied = true;
             Registry.SetValue(@"HKEY_CURRENT_USER\" + DesktopKey, "WallpaperStyle", "10");
             Registry.SetValue(@"HKEY_CURRENT_USER\" + DesktopKey, "TileWallpaper", "0");
             SetWallpaper(preview);
-            activeCatalog.SetCurrentTheme(IntPtr.Zero, target, 1, 0x13e, 4);
-            string selected = (string)Registry.GetValue(@"HKEY_CURRENT_USER\" + ThemeKey, "CurrentTheme", "");
-            if (!SamePath(selected, theme) && !SamePath((string)Registry.GetValue(
-                @"HKEY_CURRENT_USER\" + DesktopKey, "Wallpaper", ""), preview))
-                throw new InvalidOperationException("Windows не применила фон темы.");
+            ApplyTheme(activeCatalog, target, theme, preview);
 
             startupChanged = true;
             Registry.SetValue(@"HKEY_CURRENT_USER\" + RunKey, Name, command, RegistryValueKind.String);
@@ -163,6 +175,43 @@ internal static class Setup
         {
             if (activeCatalog != null) Marshal.ReleaseComObject(activeCatalog);
         }
+    }
+
+    private static void ApplyTheme(IThemeCatalog catalog, int target, string theme, string preview)
+    {
+        if (catalog != null && target >= 0)
+        {
+            try
+            {
+                catalog.SetCurrentTheme(IntPtr.Zero, target, 1, 0x13e, 4);
+                if (WaitForTheme(theme, preview, 12)) return;
+            }
+            catch (COMException) { }
+        }
+
+        // Use Windows' registered theme-file action if Explorer's catalog is unavailable.
+        using (Process.Start(new ProcessStartInfo(theme) { UseShellExecute = true })) { }
+        if (!WaitForTheme(theme, preview, 40))
+            throw new InvalidOperationException(Text("Windows did not activate the wallpaper theme.",
+                "Windows не применила тему обоев."));
+    }
+
+    private static bool WaitForTheme(string theme, string preview, int attempts)
+    {
+        for (int i = 0; i < attempts; i++)
+        {
+            string selected = Registry.GetValue(@"HKEY_CURRENT_USER\" + ThemeKey, "CurrentTheme", "") as string;
+            string wallpaper = Registry.GetValue(@"HKEY_CURRENT_USER\" + DesktopKey, "Wallpaper", "") as string;
+            if (IsWallpaperTheme(selected, wallpaper, theme, preview)) return true;
+            if (i + 1 < attempts) Thread.Sleep(100);
+        }
+        return false;
+    }
+
+    private static bool IsWallpaperTheme(string selected, string wallpaper, string theme, string preview)
+    {
+        return SamePath(selected, theme) ||
+            (SamePath(Path.GetFileName(selected), "Custom.theme") && SamePath(wallpaper, preview));
     }
 
     private static int FindCatalogEntry(IThemeCatalog catalog, string previousTheme)
@@ -342,6 +391,16 @@ internal static class Setup
 
     private static void SelfTest(string report)
     {
+        if (!SupportsWindows(19045, "Client") || !SupportsWindows(22621, "Client")
+            || !SupportsWindows(26200, "Client") || SupportsWindows(19044, "Client")
+            || SupportsWindows(22000, "Client") || SupportsWindows(26100, "Server"))
+            throw new InvalidOperationException("The Windows compatibility check failed.");
+        if (!IsWallpaperTheme("wallpaper.theme", "preview.png", "wallpaper.theme", "preview.png")
+            || !IsWallpaperTheme("Custom.theme", "preview.png", "wallpaper.theme", "preview.png")
+            || IsWallpaperTheme("Custom.theme", "other.png", "wallpaper.theme", "preview.png")
+            || IsWallpaperTheme("other.theme", "preview.png", "wallpaper.theme", "preview.png"))
+            throw new InvalidOperationException("The theme selection check failed.");
+
         string dir = Path.GetDirectoryName(Path.GetFullPath(report));
         Directory.CreateDirectory(dir);
         string renderer = Path.Combine(dir, Name + ".exe");
@@ -373,17 +432,26 @@ internal static class Setup
         foreach (FileChange change in Enumerable.Reverse(changes)) change.Undo();
         if (File.Exists(theme) || File.Exists(renderer) || File.Exists(preview))
             throw new InvalidOperationException("Test payload rollback failed.");
-        File.WriteAllText(report, "PASS: theme parsed by Windows, embedded preview decoded, live renderer changed frames, file rollback verified.");
+        File.WriteAllText(report, "PASS: Windows 10/11 build checks, theme selection checks, theme parsed by Windows, embedded preview decoded, live renderer changed frames, file rollback verified.");
     }
 
-    private static IThemeCatalog OpenCatalog()
+    private static IThemeCatalog TryOpenCatalog()
     {
         object instance;
-        Marshal.ThrowExceptionForHR(CoCreateInstance(new Guid("9324da94-50ec-4a14-a770-e90ca03e7c8f"),
-            IntPtr.Zero, 0x17, typeof(IThemeCatalog).GUID, out instance));
+        if (CoCreateInstance(new Guid("9324da94-50ec-4a14-a770-e90ca03e7c8f"),
+            IntPtr.Zero, 0x17, typeof(IThemeCatalog).GUID, out instance) < 0 || instance == null) return null;
+
         var catalog = (IThemeCatalog)instance;
-        catalog.Init(0);
-        return catalog;
+        try
+        {
+            catalog.Init(0);
+            return catalog;
+        }
+        catch (COMException)
+        {
+            Marshal.ReleaseComObject(catalog);
+            return null;
+        }
     }
 
     private static int FindTheme(IThemeCatalog catalog, string displayName)
