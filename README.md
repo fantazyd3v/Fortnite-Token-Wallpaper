@@ -11,12 +11,12 @@ A live ASCII wallpaper for Windows 10 and 11. A wave of grayscale light moves ac
 ## Install and use
 
 1. Download [Fortnite Token Wallpaper.exe](installers/Fortnite%20Token%20Wallpaper.exe) using **Download raw file** on GitHub, or use the same installer in the local package.
-2. Open the installer on **Windows 10 22H2 (build 19045)** or **Windows 11 22H2 and newer** and confirm. It installs and applies the **Fortnite Token Wallpaper** theme for your Windows account.
+2. Open the installer on **Windows 10 21H2 (build 19044)**, **Windows 10 22H2 (build 19045)**, or **Windows 11 22H2 and newer**, and confirm. It installs and applies the **Fortnite Token Wallpaper** theme for your Windows account.
 3. To switch wallpapers later, open **Settings → Personalization → Themes**. Select **Fortnite Token Wallpaper** to turn it on or choose any other theme to stop the animation.
 
 The renderer starts when you sign in to Windows. It pauses frame rendering while a fullscreen app covers the desktop. The Windows theme gallery uses a still preview, and the desktop displays the live output. No administrator account is required.
 
-**Verification (v1.1.0).** Installer and frame rendering checks ran on Windows 11. The Windows 10 desktop layout was checked with a simulated Explorer window hierarchy. A full Windows 10 installation test is pending.
+**Verification (v1.1.2).** Installer and frame rendering checks ran on Windows 11, including tests that the installer accepts both Windows 10 builds listed above. The Windows 10 desktop layout was checked with a simulated Explorer window hierarchy. A full Windows 10 installation test is pending.
 
 ## Build from source
 

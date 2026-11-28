@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Fortnite Token Wallpaper Setup")]
 [assembly: AssemblyDescription("Установка живых ASCII-обоев в темы Windows")]
-[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.1.2.0")]
 
 internal static class Setup
 {
@@ -65,8 +65,8 @@ internal static class Setup
                 WindowsVersion version = ReadWindowsVersion();
                 if (!SupportsWindows(version.Major, version.Build, version.ProductType))
                     throw new InvalidOperationException(string.Format(Text(
-                        "This wallpaper requires Windows 10 22H2 or Windows 11 22H2 or later.\n\nDetected Windows {0}.{1}, build {2}, product type {3}.",
-                        "Для этих обоев нужна Windows 10 22H2 или Windows 11 22H2 и новее.\n\nОбнаружена Windows {0}.{1}, сборка {2}, тип системы {3}."),
+                        "This wallpaper requires Windows 10 21H2 or 22H2, or Windows 11 22H2 or later.\n\nDetected Windows {0}.{1}, build {2}, product type {3}.",
+                        "Для этих обоев нужна Windows 10 21H2 или 22H2 либо Windows 11 22H2 и новее.\n\nОбнаружена Windows {0}.{1}, сборка {2}, тип системы {3}."),
                         version.Major, version.Minor, version.Build, version.ProductType));
                 if (MessageBox.Show(Text("Install and apply Fortnite Token Wallpaper?\n\nThe live wallpaper renderer will start when you sign in to Windows.",
                     "Установить и сразу применить тему Fortnite Token Wallpaper?\n\nПри входе в Windows будет запускаться рендерер живых обоев."),
@@ -100,7 +100,7 @@ internal static class Setup
 
     private static bool SupportsWindows(uint major, uint build, byte productType)
     {
-        return major >= 10 && productType == Workstation && (build == 19045 || build >= 22621);
+        return major >= 10 && productType == Workstation && (build == 19044 || build == 19045 || build >= 22621);
     }
 
     private static void Install()
@@ -408,8 +408,9 @@ internal static class Setup
         WindowsVersion detected = ReadWindowsVersion();
         if (detected.Major == 0 || detected.Build == 0 || detected.ProductType < 1 || detected.ProductType > 3)
             throw new InvalidOperationException("The Windows version API returned invalid data.");
-        if (!SupportsWindows(10, 19045, Workstation) || !SupportsWindows(10, 22621, Workstation)
-            || !SupportsWindows(10, 26200, Workstation) || SupportsWindows(10, 19044, Workstation)
+        if (!SupportsWindows(10, 19044, Workstation) || !SupportsWindows(10, 19045, Workstation)
+            || !SupportsWindows(10, 22621, Workstation) || !SupportsWindows(10, 26200, Workstation)
+            || SupportsWindows(10, 19043, Workstation)
             || SupportsWindows(10, 22000, Workstation) || SupportsWindows(10, 26100, 3))
             throw new InvalidOperationException("The Windows compatibility check failed.");
         if (!IsWallpaperTheme("wallpaper.theme", "preview.png", "wallpaper.theme", "preview.png")
