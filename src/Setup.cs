@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Fortnite Token Wallpaper Setup")]
 [assembly: AssemblyDescription("Установка живых ASCII-обоев в темы Windows")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
 
 internal static class Setup
 {
@@ -23,7 +23,17 @@ internal static class Setup
     private const string PersonalizeKey = ThemeKey + @"\Personalize";
     private const string DesktopKey = @"Control Panel\Desktop";
     private const string PreviewName = "Desktop preview.png";
-    private const string WindowsVersionKey = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    private const byte Workstation = 1;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WindowsVersion
+    {
+        public uint Size, Major, Minor, Build, Platform;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string ServicePack;
+        public ushort ServicePackMajor, ServicePackMinor, SuiteMask;
+        public byte ProductType, Reserved;
+    }
 
     private static string Text(string en, string ru)
     {
@@ -52,11 +62,12 @@ internal static class Setup
             }
             try
             {
-                string installationType = Registry.GetValue(WindowsVersionKey, "InstallationType", "") as string;
-                if (!SupportsWindows(WindowsBuild(), installationType))
-                    throw new InvalidOperationException(Text(
-                        "This wallpaper requires Windows 10 22H2 or Windows 11 22H2 or later.",
-                        "Для этих обоев нужна Windows 10 22H2 или Windows 11 22H2 и новее."));
+                WindowsVersion version = ReadWindowsVersion();
+                if (!SupportsWindows(version.Major, version.Build, version.ProductType))
+                    throw new InvalidOperationException(string.Format(Text(
+                        "This wallpaper requires Windows 10 22H2 or Windows 11 22H2 or later.\n\nDetected Windows {0}.{1}, build {2}, product type {3}.",
+                        "Для этих обоев нужна Windows 10 22H2 или Windows 11 22H2 и новее.\n\nОбнаружена Windows {0}.{1}, сборка {2}, тип системы {3}."),
+                        version.Major, version.Minor, version.Build, version.ProductType));
                 if (MessageBox.Show(Text("Install and apply Fortnite Token Wallpaper?\n\nThe live wallpaper renderer will start when you sign in to Windows.",
                     "Установить и сразу применить тему Fortnite Token Wallpaper?\n\nПри входе в Windows будет запускаться рендерер живых обоев."),
                     Name, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return 0;
@@ -76,17 +87,20 @@ internal static class Setup
         }
     }
 
-    private static int WindowsBuild()
+    private static WindowsVersion ReadWindowsVersion()
     {
-        object value = Registry.GetValue(WindowsVersionKey, "CurrentBuildNumber", "");
-        int build;
-        return int.TryParse(Convert.ToString(value), out build) ? build : 0;
+        var version = new WindowsVersion { Size = (uint)Marshal.SizeOf(typeof(WindowsVersion)) };
+        int status = RtlGetVersion(ref version);
+        if (status != 0)
+            throw new InvalidOperationException(string.Format(Text(
+                "Could not read the Windows version (0x{0:X8}).",
+                "Не удалось определить версию Windows (0x{0:X8})."), status));
+        return version;
     }
 
-    private static bool SupportsWindows(int build, string installationType)
+    private static bool SupportsWindows(uint major, uint build, byte productType)
     {
-        return string.Equals(installationType, "Client", StringComparison.OrdinalIgnoreCase)
-            && (build == 19045 || build >= 22621);
+        return major >= 10 && productType == Workstation && (build == 19045 || build >= 22621);
     }
 
     private static void Install()
@@ -391,9 +405,12 @@ internal static class Setup
 
     private static void SelfTest(string report)
     {
-        if (!SupportsWindows(19045, "Client") || !SupportsWindows(22621, "Client")
-            || !SupportsWindows(26200, "Client") || SupportsWindows(19044, "Client")
-            || SupportsWindows(22000, "Client") || SupportsWindows(26100, "Server"))
+        WindowsVersion detected = ReadWindowsVersion();
+        if (detected.Major == 0 || detected.Build == 0 || detected.ProductType < 1 || detected.ProductType > 3)
+            throw new InvalidOperationException("The Windows version API returned invalid data.");
+        if (!SupportsWindows(10, 19045, Workstation) || !SupportsWindows(10, 22621, Workstation)
+            || !SupportsWindows(10, 26200, Workstation) || SupportsWindows(10, 19044, Workstation)
+            || SupportsWindows(10, 22000, Workstation) || SupportsWindows(10, 26100, 3))
             throw new InvalidOperationException("The Windows compatibility check failed.");
         if (!IsWallpaperTheme("wallpaper.theme", "preview.png", "wallpaper.theme", "preview.png")
             || !IsWallpaperTheme("Custom.theme", "preview.png", "wallpaper.theme", "preview.png")
@@ -432,7 +449,9 @@ internal static class Setup
         foreach (FileChange change in Enumerable.Reverse(changes)) change.Undo();
         if (File.Exists(theme) || File.Exists(renderer) || File.Exists(preview))
             throw new InvalidOperationException("Test payload rollback failed.");
-        File.WriteAllText(report, "PASS: Windows 10/11 build checks, theme selection checks, theme parsed by Windows, embedded preview decoded, live renderer changed frames, file rollback verified.");
+        File.WriteAllText(report, string.Format(
+            "PASS: Windows version API detected {0}.{1}.{2}, product type {3}. Windows 10/11 build checks, theme selection, theme parsing, bundled preview, live frames and file rollback verified.",
+            detected.Major, detected.Minor, detected.Build, detected.ProductType));
     }
 
     private static IThemeCatalog TryOpenCatalog()
@@ -468,6 +487,8 @@ internal static class Setup
         return -1;
     }
 
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int RtlGetVersion(ref WindowsVersion version);
     [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     private static extern bool SystemParametersInfo(uint action, uint param, string file, uint flags);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
